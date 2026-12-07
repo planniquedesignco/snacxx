@@ -8,14 +8,15 @@ const clean=s=>String(s??'').trim();
 async function authed(request,db){const t=getCookie(request,'elx_admin');if(!t)return false;const session=await db.prepare('SELECT token_hash FROM admin_sessions WHERE token_hash=? AND expires_at>?').bind(await hash(t),Date.now()).first();return !!session}
 const getSettings=async db=>Object.fromEntries((await db.prepare('SELECT key,value FROM settings').all()).results.map(x=>[x.key,x.value]));
 async function log(db,action,detail=''){await db.prepare('INSERT INTO audit_logs(action,detail) VALUES(?,?)').bind(action,detail).run()}
-const productMap=p=>({...p,price:cents(p.price_cents),compare_at:cents(p.compare_at_cents||0),gallery:JSON.parse(p.gallery||"[]")});
+const arrayJSON=(v)=>{try{const a=JSON.parse(v||'[]');return Array.isArray(a)?a:[]}catch{return []}};
+const productMap=p=>({...p,price:cents(p.price_cents),compare_at:cents(p.compare_at_cents||0),gallery:arrayJSON(p.gallery).filter(x=>typeof x==='string')});
 export async function onRequest({request,env,params}){
  if(request.method==='POST'&&request.headers.get('origin')&&request.headers.get('origin')!==new URL(request.url).origin)return error('Invalid origin',403); const db=env.DB;if(!db)return error('D1 binding DB is missing. See README.',503);
  const method=request.method;const path='/'+(params.path||[]).join('/');
  try{
   if(path==='/health')return json({ok:true,mode:'sandbox',gateway:'Billplz'});
   if(path==='/products'&&method==='GET')return json({products:(await db.prepare('SELECT * FROM products WHERE active=1 ORDER BY id').all()).results.map(productMap)});
-  if(path==='/settings'&&method==='GET'){const s=await getSettings(db);return json({shipping_west:cents(s.shipping_west),shipping_east:cents(s.shipping_east),free_shipping_above:cents(s.free_shipping_above),store_name:s.store_name,categories:JSON.parse(s.categories||"[]"),free_enabled:s.free_enabled==='1',sections:JSON.parse(s.sections||'[]'),announcement:s.announcement||'A little nature in every ritual',support_email:s.support_email||'',support_phone:s.support_phone||''})}
+  if(path==='/settings'&&method==='GET'){const s=await getSettings(db);return json({shipping_west:cents(s.shipping_west),shipping_east:cents(s.shipping_east),free_shipping_above:cents(s.free_shipping_above),store_name:s.store_name,categories:arrayJSON(s.categories).filter(x=>typeof x==='string'),free_enabled:s.free_enabled==='1',sections:arrayJSON(s.sections).filter(x=>x&&typeof x==='object'&&!Array.isArray(x)),announcement:s.announcement||'A little nature in every ritual',support_email:s.support_email||'',support_phone:s.support_phone||''})}
   if(path==='/orders'&&method==='POST'){
    const b=await request.json();const items=Array.isArray(b.items)?b.items:[];
    for(const k of ['customer_name','email','phone','address','postcode','city'])if(!clean(b[k])||clean(b[k]).length>250)return error('Please provide valid '+k.replace('_',' '));
@@ -84,7 +85,11 @@ export async function onRequest({request,env,params}){
     await db.prepare('UPDATE orders SET fulfillment_status=?,courier=?,tracking_number=? WHERE id=?').bind(b.fulfillment_status,clean(b.courier),clean(b.tracking_number),o.id).run();await notify(env,o,'Order '+b.fulfillment_status+' '+clean(b.tracking_number));await log(db,'fulfillment_updated',o.id+' '+b.fulfillment_status);return json({ok:true});
    }
    if(path==='/admin/settings'&&method==='POST'){
-    const b=await request.json();for(const k of ['shipping_west','shipping_east','free_shipping_above']){const n=Math.round(Number(b[k])*100);if(!Number.isSafeInteger(n)||n<0)return error('Invalid shipping price');await db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(k,String(n)).run()}for(const k of ['announcement','support_email','support_phone','free_enabled','sections','categories'])if(b[k]!==undefined){await db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(k,clean(b[k]).slice(0,['sections','categories'].includes(k)?30000:240)).run()}await log(db,'settings_updated');return json({ok:true});
+    const b=await request.json(), changes=[];
+    for(const k of ['shipping_west','shipping_east','free_shipping_above'])if(b[k]!==undefined){const n=Math.round(Number(b[k])*100);if(!Number.isSafeInteger(n)||n<0)return error('Invalid shipping price');changes.push([k,String(n)])}
+    for(const k of ['announcement','support_email','support_phone','free_enabled'])if(b[k]!==undefined)changes.push([k,clean(b[k]).slice(0,240)]);
+    for(const k of ['sections','categories'])if(b[k]!==undefined){let v=b[k];if(typeof v==='string'){try{v=JSON.parse(v)}catch{return error('Invalid '+k)}}if(!Array.isArray(v))return error('Invalid '+k);if(k==='categories'&&v.some(x=>typeof x!=='string'||x.length>80))return error('Invalid category');if(k==='sections'&&v.some(x=>!x||typeof x!=='object'||!['video','promotion','featured','story'].includes(x.type)||typeof x.media!=='string'||(x.media&&!/^(https:\/\/|\/api\/media\/|\/assets\/)/.test(x.media))))return error('Invalid section media or type');const encoded=JSON.stringify(v);if(encoded.length>30000)return error('Too much content; shorten descriptions or remove sections');changes.push([k,encoded])}
+    if(changes.length)await db.batch(changes.map(([k,v])=>db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(k,v)));await log(db,'settings_updated');return json({ok:true});
    }
    if(path==='/admin/audit'&&method==='GET')return json({logs:(await db.prepare('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 80').all()).results});
   }
