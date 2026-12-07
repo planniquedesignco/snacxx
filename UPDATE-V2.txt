@@ -1,0 +1,5 @@
+1. In D1 snacxx-db Studio run migration-v2.sql ONCE. Do not reset database. If duplicate column, verify gallery exists and skip.
+2. Replace the files at their exact paths in GitHub; upload logo.png as a new file. Do not replace other files. Commit all changes together if possible.
+3. Wait for production Pages deployment. Hard refresh storefront and admin.
+4. Products: main image plus additional images (up to 30), remove/reorder additional images. Categories: one per line; reassign products before removing old category. Homepage manager and Video showcase share the same section list; save after edits. MP4 up to 25 MB or direct HTTPS MP4 URL. Social links are not video embeds.
+5. Test existing product, add gallery images, category filters, video visibility, shipping and sandbox checkout. Existing bindings/secrets unchanged. Browser and live integration testing not performed. Logo extracted from supplied low-resolution image; original vector artwork preferable. No changes to payment implementation.

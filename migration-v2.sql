@@ -1,0 +1,1 @@
+ALTER TABLE products ADD COLUMN gallery TEXT NOT NULL DEFAULT '[]';
