@@ -75,6 +75,13 @@ export async function onRequest({request,env,params}){
     const inventory=await db.prepare('SELECT COUNT(*) products,COALESCE(SUM(stock),0) units, COALESCE(SUM(CASE WHEN stock<=low_stock_threshold THEN 1 ELSE 0 END),0) low_stock FROM products WHERE active=1').first();return json({stats:{...stats,...inventory,paid_total:cents(stats.paid_cents)}});
    }
    if(path==='/admin/products'&&method==='GET')return json({products:await catalogue(db,true)});
+   if(path==='/admin/products/flags'&&method==='POST'){
+    const b=await request.json(),id=Number(b.id);if(!Number.isSafeInteger(id)||id<1||!['active','featured'].includes(b.field)||typeof b.value!=='boolean')return error('Invalid product setting');
+    const p=await db.prepare('SELECT id,name,variant_group FROM products WHERE id=? AND active<>-1').bind(id).first();if(!p)return error('Product not found',404);
+    const field=b.field==='active'?'active':'featured',value=b.value?1:0;
+    if(p.variant_group)await db.prepare(`UPDATE products SET ${field}=? WHERE variant_group=? AND active<>-1`).bind(value,p.variant_group).run();else await db.prepare(`UPDATE products SET ${field}=? WHERE id=? AND active<>-1`).bind(value,id).run();
+    await log(db,'product_flag_updated',p.name+' '+field+' '+value);return json({ok:true});
+   }
    if(path==='/admin/products/delete'&&method==='POST'){
     const b=await request.json(),id=Number(b.id);if(!Number.isSafeInteger(id)||id<1)return error('Invalid product');const all=(await db.prepare('SELECT * FROM products').all()).results,p=all.find(x=>x.id===id);if(!p)return error('Product not found',404);const ids=p.variant_group?all.filter(x=>x.variant_group===p.variant_group).map(x=>x.id):[id];if(all.some(x=>x.active!==-1&&!ids.includes(x.id)&&arrayJSON(x.components).some(c=>ids.includes(c.id))))return error('Remove this product from its linked bundles first',409);await db.batch(ids.map(i=>db.prepare('UPDATE products SET active=-1,featured=0 WHERE id=?').bind(i)));await log(db,'product_deleted',p.name);return json({ok:true});
    }
