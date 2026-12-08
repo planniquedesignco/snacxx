@@ -48,7 +48,7 @@ export async function onRequest({request,env,params}){
    const bill=await response.json();await db.prepare('UPDATE orders SET payment_reference=? WHERE id=?').bind(bill.id,id).run();return json({order:{id,total:cents(subtotal+shipping),payment_url:bill.url}},201);
   }
   if(path.startsWith('/orders/')&&method==='GET'){
-   const id=path.slice('/orders/'.length);const o=await db.prepare('SELECT id,total_cents,payment_status,fulfillment_status,created_at,tracking_number,courier FROM orders WHERE id=?').bind(id).first();return o?json({order:{...o,total:cents(o.total_cents)}}):error('Order not found',404);
+   const id=path.slice('/orders/'.length);const o=await db.prepare('SELECT id,total_cents,payment_status,fulfillment_status,created_at,tracking_number,courier FROM orders WHERE id=?').bind(id).first();return o?json({order:{...o,total:cents(o.total_cents),items:(await db.prepare('SELECT name,quantity,price_cents FROM order_items WHERE order_id=?').bind(id).all()).results}}):error('Order not found',404);
   }
   if(path==='/billplz/callback'&&method==='POST'){
    const f=new URLSearchParams(await request.text()); const sig=f.get('x_signature'); f.delete('x_signature');
